@@ -2,6 +2,8 @@ package io.github.tonyblack10.samplewebauthn.entity;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.Type;
 
 @Entity
 @Table(name = "user_credentials")
@@ -18,7 +20,8 @@ public class UserCredential {
     private String credentialId;
 
     @Lob
-    @Column(nullable = false)
+    @Column(nullable = false, columnDefinition = "bytea")
+    @JdbcTypeCode(java.sql.Types.BINARY)
     private byte[] publicKey;
 
     @Column(nullable = false)
@@ -31,6 +34,8 @@ public class UserCredential {
     private Instant createdAt;
 
     @Lob
+    @JdbcTypeCode(java.sql.Types.BINARY)
+    @Column(columnDefinition = "bytea")
     private byte[] attestationObject;
 
     public UserCredential() {

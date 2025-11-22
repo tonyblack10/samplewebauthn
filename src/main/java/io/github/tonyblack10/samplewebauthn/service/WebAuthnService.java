@@ -91,7 +91,7 @@ public class WebAuthnService {
         Map<String, Object> authenticatorSelection = new HashMap<>();
         authenticatorSelection.put("authenticatorAttachment", AuthenticatorAttachment.CROSS_PLATFORM);
         authenticatorSelection.put("requireResidentKey", false);
-        authenticatorSelection.put("residentKey", "preferred");
+        authenticatorSelection.put("residentKey", ResidentKeyRequirement.PREFERRED);
         authenticatorSelection.put("userVerification", "preferred");
         publicKeyOptions.put("authenticatorSelection", authenticatorSelection);
 

@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebAuthn - Registro de Passkey</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            max-width: 500px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 500;
+            font-size: 14px;
+        }
+
+        input {
+            width: 100%;
+            padding: 12px 16px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .message {
+            margin-top: 20px;
+            padding: 12px 16px;
+            border-radius: 8px;
+            font-size: 14px;
+            display: none;
+        }
+
+        .message.success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .message.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .message.info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+
+        .credentials-section {
+            margin-top: 30px;
+            padding-top: 30px;
+            border-top: 2px solid #e0e0e0;
+        }
+
+        .credentials-list {
+            margin-top: 15px;
+        }
+
+        .credential-item {
+            background: #f8f9fa;
+            padding: 12px 16px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+            font-size: 13px;
+        }
+
+        .credential-id {
+            font-family: monospace;
+            color: #667eea;
+            word-break: break-all;
+        }
+
+        .credential-date {
+            color: #666;
+            font-size: 12px;
+            margin-top: 5px;
+        }
+
+        .loader {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top-color: white;
+            animation: spin 0.8s linear infinite;
+            margin-left: 10px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔐 Registro de Passkey</h1>
+        <p class="subtitle">Registre uma nova passkey usando WebAuthn</p>
+
+        <form id="registerForm">
+            <div class="form-group">
+                <label for="username">Nome de usuário:</label>
+                <input type="text" id="username" name="username" required
+                       placeholder="Digite seu nome de usuário" autocomplete="username">
+            </div>
+
+            <div class="form-group">
+                <label for="displayName">Nome de exibição (opcional):</label>
+                <input type="text" id="displayName" name="displayName"
+                       placeholder="Como você gostaria de ser chamado" autocomplete="name">
+            </div>
+
+            <button type="submit" id="registerBtn">
+                Registrar Passkey
+            </button>
+        </form>
+
+        <div id="message" class="message"></div>
+
+        <div class="credentials-section">
+            <h2 style="font-size: 18px; color: #333; margin-bottom: 10px;">Suas Credenciais</h2>
+            <button type="button" onclick="loadCredentials()"
+                    style="width: auto; padding: 8px 16px; font-size: 14px; margin-bottom: 10px;">
+                Atualizar Lista
+            </button>
+            <div id="credentialsList" class="credentials-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:8080/webauthn';
+
+        // Função auxiliar para converter Base64URL para ArrayBuffer
+        function base64UrlToArrayBuffer(base64url) {
+            const base64 = base64url.replace(/-/g, '+').replace(/_/g, '/');
+            const paddedBase64 = base64.padEnd(base64.length + (4 - base64.length % 4) % 4, '=');
+            const binaryString = atob(paddedBase64);
+            const bytes = new Uint8Array(binaryString.length);
+            for (let i = 0; i < binaryString.length; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        // Função auxiliar para converter ArrayBuffer para Base64URL
+        function arrayBufferToBase64Url(buffer) {
+            const bytes = new Uint8Array(buffer);
+            let binary = '';
+            for (let i = 0; i < bytes.length; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+        }
+
+        // Mostrar mensagem
+        function showMessage(text, type) {
+            const messageDiv = document.getElementById('message');
+            messageDiv.textContent = text;
+            messageDiv.className = `message ${type}`;
+            messageDiv.style.display = 'block';
+        }
+
+        // Esconder mensagem
+        function hideMessage() {
+            document.getElementById('message').style.display = 'none';
+        }
+
+        // Carregar credenciais do usuário
+        async function loadCredentials() {
+            const username = document.getElementById('username').value;
+            if (!username) {
+                showMessage('Digite um nome de usuário para ver suas credenciais', 'info');
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/credentials/${username}`);
+                const credentials = await response.json();
+
+                const listDiv = document.getElementById('credentialsList');
+                if (credentials.length === 0) {
+                    listDiv.innerHTML = '<p style="color: #666; font-size: 14px;">Nenhuma credencial registrada.</p>';
+                } else {
+                    listDiv.innerHTML = credentials.map(cred => `
+                        <div class="credential-item">
+                            <div><strong>ID:</strong> <span class="credential-id">${cred.credentialId}</span></div>
+                            <div class="credential-date">Registrada em: ${new Date(cred.createdAt).toLocaleString('pt-BR')}</div>
+                        </div>
+                    `).join('');
+                }
+            } catch (error) {
+                showMessage('Erro ao carregar credenciais: ' + error.message, 'error');
+            }
+        }
+
+        // Processar o registro
+        document.getElementById('registerForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            hideMessage();
+
+            const username = document.getElementById('username').value;
+            const displayName = document.getElementById('displayName').value || username;
+            const btn = document.getElementById('registerBtn');
+
+            btn.disabled = true;
+            btn.innerHTML = 'Processando... <span class="loader"></span>';
+
+            try {
+                // Etapa 1: Iniciar registro
+                showMessage('Iniciando registro...', 'info');
+                const startResponse = await fetch(`${API_BASE}/register/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, displayName })
+                });
+
+                if (!startResponse.ok) {
+                    throw new Error('Erro ao iniciar registro');
+                }
+
+                const { publicKey } = await startResponse.json();
+
+                // Converter desafio e IDs de Base64URL para ArrayBuffer
+                publicKey.challenge = base64UrlToArrayBuffer(publicKey.challenge);
+                publicKey.user.id = base64UrlToArrayBuffer(publicKey.user.id);
+
+                if (publicKey.excludeCredentials) {
+                    publicKey.excludeCredentials = publicKey.excludeCredentials.map(cred => ({
+                        ...cred,
+                        id: base64UrlToArrayBuffer(cred.id)
+                    }));
+                }
+
+                // Etapa 2: Criar credencial usando WebAuthn API
+                showMessage('Aguardando autenticação...', 'info');
+                const credential = await navigator.credentials.create({ publicKey });
+
+                // Etapa 3: Enviar credencial para o servidor
+                showMessage('Finalizando registro...', 'info');
+                const finishResponse = await fetch(`${API_BASE}/register/finish`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        username,
+                        id: credential.id,
+                        rawId: arrayBufferToBase64Url(credential.rawId),
+                        type: credential.type,
+                        response: {
+                            attestationObject: arrayBufferToBase64Url(credential.response.attestationObject),
+                            clientDataJSON: arrayBufferToBase64Url(credential.response.clientDataJSON)
+                        }
+                    })
+                });
+
+                const result = await finishResponse.json();
+
+                if (result.success) {
+                    showMessage(result.message, 'success');
+                    loadCredentials();
+                } else {
+                    showMessage(result.message, 'error');
+                }
+
+            } catch (error) {
+                console.error('Erro:', error);
+                showMessage('Erro ao registrar passkey: ' + error.message, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = 'Registrar Passkey';
+            }
+        });
+
+        // Verificar suporte a WebAuthn
+        if (!window.PublicKeyCredential) {
+            showMessage('Seu navegador não suporta WebAuthn. Use Chrome, Edge, Safari ou Firefox atualizado.', 'error');
+            document.getElementById('registerBtn').disabled = true;
+        }
+    </script>
+</body>
+</html>
+

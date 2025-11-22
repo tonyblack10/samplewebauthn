@@ -9,6 +9,12 @@ import com.webauthn4j.data.client.Origin;
 import com.webauthn4j.data.client.challenge.Challenge;
 import com.webauthn4j.data.client.challenge.DefaultChallenge;
 import com.webauthn4j.server.ServerProperty;
+import com.webauthn4j.authenticator.Authenticator;
+import com.webauthn4j.authenticator.AuthenticatorImpl;
+import com.webauthn4j.data.attestation.authenticator.AAGUID;
+import com.webauthn4j.data.attestation.authenticator.AttestedCredentialData;
+import com.webauthn4j.data.attestation.authenticator.COSEKey;
+import io.github.tonyblack10.samplewebauthn.dto.AuthenticationFinishRequest;
 import io.github.tonyblack10.samplewebauthn.dto.RegistrationFinishRequest;
 import io.github.tonyblack10.samplewebauthn.entity.UserCredential;
 import io.github.tonyblack10.samplewebauthn.repository.UserCredentialRepository;
@@ -33,7 +39,7 @@ public class WebAuthnService {
     @Value("${webauthn.rp.name:Sample WebAuthn App}")
     private String rpName;
 
-    @Value("${webauthn.origin:http://localhost:8080}")
+    @Value("${webauthn.origin:http://localhost:8081}")
     private String origin;
 
     public WebAuthnService(UserCredentialRepository userCredentialRepository) {
@@ -182,6 +188,139 @@ public class WebAuthnService {
 
     public List<UserCredential> getUserCredentials(String username) {
         return userCredentialRepository.findByUsername(username);
+    }
+
+    /**
+     * Inicia o processo de autenticação de uma passkey existente.
+     * Retorna as opções de credencial pública para o cliente.
+     */
+    public Map<String, Object> startAuthentication(String username) {
+        // Buscar credenciais do usuário
+        List<UserCredential> credentials = userCredentialRepository.findByUsername(username);
+        if (credentials.isEmpty()) {
+            throw new IllegalArgumentException("Nenhuma passkey encontrada para o usuário: " + username);
+        }
+
+        // Gerar um novo challenge
+        byte[] challengeBytes = new byte[32];
+        secureRandom.nextBytes(challengeBytes);
+        Challenge challenge = new DefaultChallenge(challengeBytes);
+
+        // Armazenar o challenge
+        challengeStore.put(username, challenge);
+
+        // Criar as opções de autenticação
+        Map<String, Object> publicKeyOptions = new HashMap<>();
+
+        publicKeyOptions.put("challenge", Base64.getUrlEncoder().withoutPadding().encodeToString(challenge.getValue()));
+        publicKeyOptions.put("timeout", 60000);
+        publicKeyOptions.put("rpId", rpId);
+        publicKeyOptions.put("userVerification", "preferred");
+
+        // Adicionar as credenciais permitidas
+        List<Map<String, String>> allowCredentials = new ArrayList<>();
+        for (UserCredential cred : credentials) {
+            Map<String, String> allowCred = new HashMap<>();
+            allowCred.put("type", "public-key");
+            allowCred.put("id", cred.getCredentialId());
+            allowCredentials.add(allowCred);
+        }
+        publicKeyOptions.put("allowCredentials", allowCredentials);
+
+        return publicKeyOptions;
+    }
+
+    /**
+     * Finaliza o processo de autenticação de uma passkey.
+     * Valida a assinatura recebida do cliente.
+     */
+    public String finishAuthentication(AuthenticationFinishRequest request) {
+        Challenge challenge = challengeStore.get(request.getUsername());
+        if (challenge == null) {
+            throw new IllegalArgumentException("Challenge não encontrado para o usuário");
+        }
+
+        try {
+            // Decodificar os dados recebidos
+            byte[] credentialId = Base64.getUrlDecoder().decode(request.getId());
+            byte[] authenticatorData = Base64.getUrlDecoder().decode(request.getResponse().getAuthenticatorData());
+            byte[] clientDataJSON = Base64.getUrlDecoder().decode(request.getResponse().getClientDataJSON());
+            byte[] signature = Base64.getUrlDecoder().decode(request.getResponse().getSignature());
+
+            // Buscar a credencial no banco de dados
+            String credentialIdBase64 = request.getId();
+            UserCredential userCredential = userCredentialRepository.findByCredentialId(credentialIdBase64)
+                .orElseThrow(() -> new IllegalArgumentException("Credencial não encontrada"));
+
+            // Verificar se o usuário corresponde
+            if (!userCredential.getUsername().equals(request.getUsername())) {
+                throw new IllegalArgumentException("Credencial não pertence ao usuário informado");
+            }
+
+            // Criar o Authenticator com os dados da credencial armazenada
+            COSEKey coseKey = cborConverter.readValue(userCredential.getPublicKey(), COSEKey.class);
+
+            AAGUID aaguid = userCredential.getAaguid() != null && !userCredential.getAaguid().isEmpty()
+                ? new AAGUID(UUID.fromString(userCredential.getAaguid()))
+                : AAGUID.ZERO;
+
+            AttestedCredentialData attestedCredentialData = new AttestedCredentialData(
+                aaguid,
+                credentialId,
+                coseKey
+            );
+
+            Authenticator authenticator = new AuthenticatorImpl(
+                attestedCredentialData,
+                null,
+                userCredential.getSignCount()
+            );
+
+            // Criar ServerProperty
+            ServerProperty serverProperty = new ServerProperty(
+                new Origin(origin),
+                rpId,
+                challenge,
+                null
+            );
+
+            // Criar AuthenticationRequest
+            AuthenticationRequest authenticationRequest = new AuthenticationRequest(
+                credentialId,
+                authenticatorData,
+                clientDataJSON,
+                signature
+            );
+
+            // Criar AuthenticationParameters
+            AuthenticationParameters authenticationParameters = new AuthenticationParameters(
+                serverProperty,
+                authenticator,
+                false
+            );
+
+            // Validar a autenticação
+            AuthenticationData authenticationData = webAuthnManager.parse(authenticationRequest);
+            webAuthnManager.validate(authenticationData, authenticationParameters);
+
+            // Atualizar o signCount
+            long newSignCount = authenticationData.getAuthenticatorData().getSignCount();
+            if (newSignCount > userCredential.getSignCount()) {
+                userCredential.setSignCount(newSignCount);
+                userCredentialRepository.save(userCredential);
+            } else {
+                // Possível ataque de clonagem
+                throw new IllegalArgumentException("SignCount inválido - possível ataque de clonagem");
+            }
+
+            // Remover o challenge
+            challengeStore.remove(request.getUsername());
+
+            return userCredential.getUsername();
+
+        } catch (Exception e) {
+            throw new RuntimeException("Falha ao validar autenticação: " + e.getMessage(), e);
+        }
     }
 }
 

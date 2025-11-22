@@ -20,7 +20,7 @@ webauthn:
   rp:
     id: localhost
     name: Sample WebAuthn App
-  origin: http://localhost:8080
+  origin: http://localhost:8081
 
 server:
   port: 8081

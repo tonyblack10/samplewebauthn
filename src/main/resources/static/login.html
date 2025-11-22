@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebAuthn - Autenticação com Passkey</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            max-width: 500px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 500;
+            font-size: 14px;
+        }
+
+        input {
+            width: 100%;
+            padding: 12px 16px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .message {
+            margin-top: 20px;
+            padding: 12px 16px;
+            border-radius: 8px;
+            font-size: 14px;
+            display: none;
+        }
+
+        .message.success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .message.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .message.info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+
+        .links {
+            margin-top: 30px;
+            text-align: center;
+        }
+
+        .links a {
+            color: #667eea;
+            text-decoration: none;
+            font-size: 14px;
+        }
+
+        .links a:hover {
+            text-decoration: underline;
+        }
+
+        .loader {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top-color: white;
+            animation: spin 0.8s linear infinite;
+            margin-left: 10px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .success-screen {
+            display: none;
+            text-align: center;
+        }
+
+        .success-screen h2 {
+            color: #155724;
+            margin-top: 20px;
+            font-size: 24px;
+        }
+
+        .success-icon {
+            font-size: 64px;
+            color: #28a745;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div id="loginForm">
+            <h1>🔐 Autenticação com Passkey</h1>
+            <p class="subtitle">Faça login usando sua passkey WebAuthn</p>
+
+            <form id="authForm">
+                <div class="form-group">
+                    <label for="username">Nome de usuário:</label>
+                    <input type="text" id="username" name="username" required
+                           placeholder="Digite seu nome de usuário" autocomplete="username webauthn">
+                </div>
+
+                <button type="submit" id="authBtn">
+                    Autenticar
+                </button>
+            </form>
+
+            <div id="message" class="message"></div>
+
+            <div class="links">
+                <a href="index.html">Ainda não tem uma passkey? Registre-se aqui</a>
+            </div>
+        </div>
+
+        <div id="successScreen" class="success-screen">
+            <div class="success-icon">✅</div>
+            <h2>Autenticação bem-sucedida!</h2>
+            <p style="color: #666; margin-top: 10px;">Bem-vindo de volta, <strong id="welcomeUsername"></strong>!</p>
+            <button type="button" onclick="resetForm()" style="margin-top: 20px; width: auto; padding: 10px 20px;">
+                Fazer novo login
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:8081/webauthn';
+
+        // Função auxiliar para converter Base64URL para ArrayBuffer
+        function base64UrlToArrayBuffer(base64url) {
+            const base64 = base64url.replace(/-/g, '+').replace(/_/g, '/');
+            const paddedBase64 = base64.padEnd(base64.length + (4 - base64.length % 4) % 4, '=');
+            const binaryString = atob(paddedBase64);
+            const bytes = new Uint8Array(binaryString.length);
+            for (let i = 0; i < binaryString.length; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        // Função auxiliar para converter ArrayBuffer para Base64URL
+        function arrayBufferToBase64Url(buffer) {
+            const bytes = new Uint8Array(buffer);
+            let binary = '';
+            for (let i = 0; i < bytes.length; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+        }
+
+        // Mostrar mensagem
+        function showMessage(text, type) {
+            const messageDiv = document.getElementById('message');
+            messageDiv.textContent = text;
+            messageDiv.className = `message ${type}`;
+            messageDiv.style.display = 'block';
+        }
+
+        // Esconder mensagem
+        function hideMessage() {
+            document.getElementById('message').style.display = 'none';
+        }
+
+        // Resetar formulário
+        function resetForm() {
+            document.getElementById('loginForm').style.display = 'block';
+            document.getElementById('successScreen').style.display = 'none';
+            document.getElementById('username').value = '';
+            hideMessage();
+        }
+
+        // Processar a autenticação
+        document.getElementById('authForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            hideMessage();
+
+            const username = document.getElementById('username').value;
+            const btn = document.getElementById('authBtn');
+
+            btn.disabled = true;
+            btn.innerHTML = 'Autenticando... <span class="loader"></span>';
+
+            try {
+                // Etapa 1: Iniciar autenticação
+                showMessage('Iniciando autenticação...', 'info');
+                const startResponse = await fetch(`${API_BASE}/authenticate/start`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username })
+                });
+
+                if (!startResponse.ok) {
+                    if (startResponse.status === 404) {
+                        throw new Error('Usuário não encontrado ou nenhuma passkey registrada');
+                    }
+                    throw new Error('Erro ao iniciar autenticação');
+                }
+
+                const { publicKeyOptions } = await startResponse.json();
+
+                // Converter desafio de Base64URL para ArrayBuffer
+                publicKeyOptions.challenge = base64UrlToArrayBuffer(publicKeyOptions.challenge);
+
+                // Converter allowCredentials de Base64URL para ArrayBuffer
+                if (publicKeyOptions.allowCredentials) {
+                    publicKeyOptions.allowCredentials = publicKeyOptions.allowCredentials.map(cred => ({
+                        ...cred,
+                        id: base64UrlToArrayBuffer(cred.id)
+                    }));
+                }
+
+                // Etapa 2: Obter credencial do navegador
+                showMessage('Aguardando autenticação biométrica...', 'info');
+                const credential = await navigator.credentials.get({ publicKey: publicKeyOptions });
+
+                if (!credential) {
+                    throw new Error('Autenticação cancelada');
+                }
+
+                // Etapa 3: Enviar credencial para validação
+                showMessage('Validando autenticação...', 'info');
+                const finishResponse = await fetch(`${API_BASE}/authenticate/finish`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        username: username,
+                        id: arrayBufferToBase64Url(credential.rawId),
+                        rawId: arrayBufferToBase64Url(credential.rawId),
+                        type: credential.type,
+                        response: {
+                            authenticatorData: arrayBufferToBase64Url(credential.response.authenticatorData),
+                            clientDataJSON: arrayBufferToBase64Url(credential.response.clientDataJSON),
+                            signature: arrayBufferToBase64Url(credential.response.signature),
+                            userHandle: credential.response.userHandle ? arrayBufferToBase64Url(credential.response.userHandle) : null
+                        }
+                    })
+                });
+
+                const result = await finishResponse.json();
+
+                if (!finishResponse.ok || !result.success) {
+                    throw new Error(result.message || 'Erro ao validar autenticação');
+                }
+
+                // Sucesso!
+                document.getElementById('loginForm').style.display = 'none';
+                document.getElementById('successScreen').style.display = 'block';
+                document.getElementById('welcomeUsername').textContent = result.username;
+
+            } catch (error) {
+                console.error('Erro de autenticação:', error);
+                if (error.name === 'NotAllowedError') {
+                    showMessage('Autenticação cancelada ou tempo esgotado', 'error');
+                } else if (error.name === 'NotSupportedError') {
+                    showMessage('Seu navegador não suporta WebAuthn', 'error');
+                } else {
+                    showMessage('Erro: ' + error.message, 'error');
+                }
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = 'Autenticar';
+            }
+        });
+    </script>
+</body>
+</html>
+

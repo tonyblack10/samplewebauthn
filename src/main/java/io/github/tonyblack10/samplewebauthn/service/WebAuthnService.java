@@ -305,12 +305,27 @@ public class WebAuthnService {
 
             // Atualizar o signCount
             long newSignCount = authenticationData.getAuthenticatorData().getSignCount();
-            if (newSignCount > userCredential.getSignCount()) {
+            long storedSignCount = userCredential.getSignCount();
+
+            // Validação do signCount conforme especificação WebAuthn:
+            // - Se newSignCount e storedSignCount são ambos 0, o autenticador não suporta contador (comum em CROSS_PLATFORM)
+            // - Se newSignCount > storedSignCount, atualizar o contador
+            // - Se newSignCount < storedSignCount e ambos > 0, possível ataque de clonagem
+            // - Se newSignCount == storedSignCount e ambos > 0, aceitar (alguns autenticadores não incrementam sempre)
+
+            if (newSignCount == 0 && storedSignCount == 0) {
+                // Autenticador não suporta contador - aceitar sem atualizar
+                // Comum em autenticadores CROSS_PLATFORM (security keys)
+            } else if (newSignCount > storedSignCount) {
+                // Contador incrementado - atualizar
                 userCredential.setSignCount(newSignCount);
                 userCredentialRepository.save(userCredential);
-            } else {
-                // Possível ataque de clonagem
+            } else if (newSignCount < storedSignCount && storedSignCount > 0) {
+                // Contador decrementado - possível ataque de clonagem
                 throw new IllegalArgumentException("SignCount inválido - possível ataque de clonagem");
+            } else if (newSignCount == storedSignCount && storedSignCount > 0) {
+                // Contador igual e maior que 0 - aceitar (alguns autenticadores não incrementam sempre)
+                // Não atualizar o signCount
             }
 
             // Remover o challenge

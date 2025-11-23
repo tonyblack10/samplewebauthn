@@ -19,10 +19,12 @@ import io.github.tonyblack10.samplewebauthn.dto.RegistrationFinishRequest;
 import io.github.tonyblack10.samplewebauthn.entity.UserCredential;
 import io.github.tonyblack10.samplewebauthn.repository.UserCredentialRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class WebAuthnService {
@@ -30,8 +32,11 @@ public class WebAuthnService {
     private final UserCredentialRepository userCredentialRepository;
     private final WebAuthnManager webAuthnManager;
     private final CborConverter cborConverter;
-    private final Map<String, Challenge> challengeStore = new HashMap<>();
+    private final RedisTemplate<String, String> redisTemplate;
     private final SecureRandom secureRandom = new SecureRandom();
+
+    private static final String CHALLENGE_PREFIX = "webauthn:challenge:";
+    private static final long CHALLENGE_TTL_MINUTES = 5;
 
     @Value("${webauthn.rp.id:localhost}")
     private String rpId;
@@ -42,11 +47,43 @@ public class WebAuthnService {
     @Value("${webauthn.origin:http://localhost:8081}")
     private String origin;
 
-    public WebAuthnService(UserCredentialRepository userCredentialRepository) {
-        this.userCredentialRepository = userCredentialRepository;
-        this.webAuthnManager = WebAuthnManager.createNonStrictWebAuthnManager();
-        ObjectConverter objectConverter = new ObjectConverter();
-        this.cborConverter = objectConverter.getCborConverter();
+    public WebAuthnService(UserCredentialRepository userCredentialRepository,
+        RedisTemplate<String, String> redisTemplate) {
+      this.userCredentialRepository = userCredentialRepository;
+      this.redisTemplate = redisTemplate;
+      this.webAuthnManager = WebAuthnManager.createNonStrictWebAuthnManager();
+      ObjectConverter objectConverter = new ObjectConverter();
+      this.cborConverter = objectConverter.getCborConverter();
+    }
+
+    /**
+     * Armazena um challenge no Redis com TTL
+     */
+    private void storeChallenge(String username, Challenge challenge) {
+        String key = CHALLENGE_PREFIX + username;
+        String challengeBase64 = Base64.getUrlEncoder().withoutPadding().encodeToString(challenge.getValue());
+        redisTemplate.opsForValue().set(key, challengeBase64, CHALLENGE_TTL_MINUTES, TimeUnit.MINUTES);
+    }
+
+    /**
+     * Recupera um challenge do Redis
+     */
+    private Challenge getChallenge(String username) {
+        String key = CHALLENGE_PREFIX + username;
+        String challengeBase64 = redisTemplate.opsForValue().get(key);
+        if (challengeBase64 == null) {
+            return null;
+        }
+        byte[] challengeBytes = Base64.getUrlDecoder().decode(challengeBase64);
+        return new DefaultChallenge(challengeBytes);
+    }
+
+    /**
+     * Remove um challenge do Redis
+     */
+    private void removeChallenge(String username) {
+        String key = CHALLENGE_PREFIX + username;
+        redisTemplate.delete(key);
     }
 
     public Map<String, Object> startRegistration(String username, String displayName) {
@@ -54,7 +91,7 @@ public class WebAuthnService {
         secureRandom.nextBytes(challengeBytes);
         Challenge challenge = new DefaultChallenge(challengeBytes);
 
-        challengeStore.put(username, challenge);
+        storeChallenge(username, challenge);
 
         byte[] userId = new byte[32];
         secureRandom.nextBytes(userId);
@@ -114,7 +151,7 @@ public class WebAuthnService {
     }
 
     public UserCredential finishRegistration(RegistrationFinishRequest request) {
-        Challenge challenge = challengeStore.get(request.getUsername());
+        Challenge challenge = getChallenge(request.getUsername());
         if (challenge == null) {
             throw new IllegalArgumentException("Challenge não encontrado para o usuário");
         }
@@ -177,7 +214,7 @@ public class WebAuthnService {
             );
 
             userCredentialRepository.save(credential);
-            challengeStore.remove(request.getUsername());
+            removeChallenge(request.getUsername());
 
             return credential;
 
@@ -207,7 +244,7 @@ public class WebAuthnService {
         Challenge challenge = new DefaultChallenge(challengeBytes);
 
         // Armazenar o challenge
-        challengeStore.put(username, challenge);
+        storeChallenge(username, challenge);
 
         // Criar as opções de autenticação
         Map<String, Object> publicKeyOptions = new HashMap<>();
@@ -235,7 +272,7 @@ public class WebAuthnService {
      * Valida a assinatura recebida do cliente.
      */
     public String finishAuthentication(AuthenticationFinishRequest request) {
-        Challenge challenge = challengeStore.get(request.getUsername());
+        Challenge challenge = getChallenge(request.getUsername());
         if (challenge == null) {
             throw new IllegalArgumentException("Challenge não encontrado para o usuário");
         }
@@ -329,7 +366,7 @@ public class WebAuthnService {
             }
 
             // Remover o challenge
-            challengeStore.remove(request.getUsername());
+            removeChallenge(request.getUsername());
 
             return userCredential.getUsername();
 

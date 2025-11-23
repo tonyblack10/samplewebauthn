@@ -151,14 +151,14 @@ public class WebAuthnService {
     }
 
     public UserCredential finishRegistration(RegistrationFinishRequest request) {
-        Challenge challenge = getChallenge(request.getUsername());
+        Challenge challenge = getChallenge(request.username());
         if (challenge == null) {
             throw new IllegalArgumentException("Challenge não encontrado para o usuário");
         }
 
         try {
-            byte[] attestationObject = Base64.getUrlDecoder().decode(request.getResponse().getAttestationObject());
-            byte[] clientDataJSON = Base64.getUrlDecoder().decode(request.getResponse().getClientDataJSON());
+            byte[] attestationObject = Base64.getUrlDecoder().decode(request.response().attestationObject());
+            byte[] clientDataJSON = Base64.getUrlDecoder().decode(request.response().clientDataJSON());
 
             ServerProperty serverProperty = new ServerProperty(
                 new Origin(origin),
@@ -205,7 +205,7 @@ public class WebAuthnService {
                 .toString();
 
             UserCredential credential = new UserCredential(
-                request.getUsername(),
+                request.username(),
                 credentialId,
                 publicKey,
                 signCount,
@@ -214,7 +214,7 @@ public class WebAuthnService {
             );
 
             userCredentialRepository.save(credential);
-            removeChallenge(request.getUsername());
+            removeChallenge(request.username());
 
             return credential;
 
@@ -272,25 +272,25 @@ public class WebAuthnService {
      * Valida a assinatura recebida do cliente.
      */
     public String finishAuthentication(AuthenticationFinishRequest request) {
-        Challenge challenge = getChallenge(request.getUsername());
+        Challenge challenge = getChallenge(request.username());
         if (challenge == null) {
             throw new IllegalArgumentException("Challenge não encontrado para o usuário");
         }
 
         try {
             // Decodificar os dados recebidos
-            byte[] credentialId = Base64.getUrlDecoder().decode(request.getId());
-            byte[] authenticatorData = Base64.getUrlDecoder().decode(request.getResponse().getAuthenticatorData());
-            byte[] clientDataJSON = Base64.getUrlDecoder().decode(request.getResponse().getClientDataJSON());
-            byte[] signature = Base64.getUrlDecoder().decode(request.getResponse().getSignature());
+            byte[] credentialId = Base64.getUrlDecoder().decode(request.id());
+            byte[] authenticatorData = Base64.getUrlDecoder().decode(request.response().authenticatorData());
+            byte[] clientDataJSON = Base64.getUrlDecoder().decode(request.response().clientDataJSON());
+            byte[] signature = Base64.getUrlDecoder().decode(request.response().signature());
 
             // Buscar a credencial no banco de dados
-            String credentialIdBase64 = request.getId();
+            String credentialIdBase64 = request.id();
             UserCredential userCredential = userCredentialRepository.findByCredentialId(credentialIdBase64)
                 .orElseThrow(() -> new IllegalArgumentException("Credencial não encontrada"));
 
             // Verificar se o usuário corresponde
-            if (!userCredential.getUsername().equals(request.getUsername())) {
+            if (!userCredential.getUsername().equals(request.username())) {
                 throw new IllegalArgumentException("Credencial não pertence ao usuário informado");
             }
 
@@ -307,7 +307,7 @@ public class WebAuthnService {
                 coseKey
             );
 
-            Authenticator authenticator = new AuthenticatorImpl(
+            var authenticator = new AuthenticatorImpl(
                 attestedCredentialData,
                 null,
                 userCredential.getSignCount()
@@ -366,13 +366,12 @@ public class WebAuthnService {
             }
 
             // Remover o challenge
-            removeChallenge(request.getUsername());
+            removeChallenge(request.username());
 
             return userCredential.getUsername();
-
-        } catch (Exception e) {
-            throw new RuntimeException("Falha ao validar autenticação: " + e.getMessage(), e);
+        }
+        catch (Exception e) {
+            throw new RuntimeException("Erro ao finalizar autenticação", e);
         }
     }
 }
-

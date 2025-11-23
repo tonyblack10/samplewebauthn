@@ -28,13 +28,13 @@ public class WebAuthnController {
     public ResponseEntity<RegistrationStartResponse> startRegistration(
             @RequestBody RegistrationStartRequest request) {
         try {
-            if (request.getUsername() == null || request.getUsername().trim().isEmpty()) {
+            if (request.username() == null || request.username().trim().isEmpty()) {
                 return ResponseEntity.badRequest().build();
             }
 
             Map<String, Object> publicKeyOptions = webAuthnService.startRegistration(
-                    request.getUsername(),
-                    request.getDisplayName()
+                    request.username(),
+                    request.displayName()
             );
 
             RegistrationStartResponse response = new RegistrationStartResponse(publicKeyOptions);
@@ -95,12 +95,12 @@ public class WebAuthnController {
     public ResponseEntity<AuthenticationStartResponse> startAuthentication(
             @RequestBody AuthenticationStartRequest request) {
         try {
-            if (request.getUsername() == null || request.getUsername().trim().isEmpty()) {
+            if (request.username() == null || request.username().trim().isEmpty()) {
                 return ResponseEntity.badRequest().build();
             }
 
             Map<String, Object> publicKeyOptions = webAuthnService.startAuthentication(
-                    request.getUsername()
+                    request.username()
             );
 
             AuthenticationStartResponse response = new AuthenticationStartResponse(publicKeyOptions);

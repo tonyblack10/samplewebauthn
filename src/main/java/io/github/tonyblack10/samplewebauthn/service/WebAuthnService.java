@@ -9,7 +9,6 @@ import com.webauthn4j.data.client.Origin;
 import com.webauthn4j.data.client.challenge.Challenge;
 import com.webauthn4j.data.client.challenge.DefaultChallenge;
 import com.webauthn4j.server.ServerProperty;
-import com.webauthn4j.authenticator.Authenticator;
 import com.webauthn4j.authenticator.AuthenticatorImpl;
 import com.webauthn4j.data.attestation.authenticator.AAGUID;
 import com.webauthn4j.data.attestation.authenticator.AttestedCredentialData;
@@ -48,12 +47,13 @@ public class WebAuthnService {
     private String origin;
 
     public WebAuthnService(UserCredentialRepository userCredentialRepository,
-        RedisTemplate<String, String> redisTemplate) {
-      this.userCredentialRepository = userCredentialRepository;
-      this.redisTemplate = redisTemplate;
-      this.webAuthnManager = WebAuthnManager.createNonStrictWebAuthnManager();
-      ObjectConverter objectConverter = new ObjectConverter();
-      this.cborConverter = objectConverter.getCborConverter();
+                           RedisTemplate<String, String> redisTemplate) {
+        this.userCredentialRepository = userCredentialRepository;
+        this.redisTemplate = redisTemplate;
+        ObjectConverter objectConverter = new ObjectConverter();
+        this.cborConverter = objectConverter.getCborConverter();
+        // Versão 0.30.0.RELEASE: usar factory com ObjectConverter
+        this.webAuthnManager = WebAuthnManager.createNonStrictWebAuthnManager(objectConverter);
     }
 
     /**
@@ -150,6 +150,7 @@ public class WebAuthnService {
         return publicKeyOptions;
     }
 
+    @SuppressWarnings("deprecation")
     public UserCredential finishRegistration(RegistrationFinishRequest request) {
         Challenge challenge = getChallenge(request.username());
         if (challenge == null) {
@@ -160,46 +161,45 @@ public class WebAuthnService {
             byte[] attestationObject = Base64.getUrlDecoder().decode(request.response().attestationObject());
             byte[] clientDataJSON = Base64.getUrlDecoder().decode(request.response().clientDataJSON());
 
-            ServerProperty serverProperty = new ServerProperty(
-                new Origin(origin),
-                rpId,
-                challenge,
-                null
-            );
-
             RegistrationRequest registrationRequest = new RegistrationRequest(
                 attestationObject,
                 clientDataJSON,
                 Collections.emptySet()  // transports
             );
 
+            ServerProperty serverProperty = ServerProperty.builder()
+                .origin(new Origin(origin))
+                .rpId(rpId)
+                .challenge(challenge)
+                .build();
+
             RegistrationParameters registrationParameters = new RegistrationParameters(
                 serverProperty,
-                false
+                null,  // pubKeyCredParams
+                false, // userVerificationRequired
+                false  // userPresenceRequired
             );
 
-            RegistrationData registrationData = webAuthnManager.parse(registrationRequest);
-            webAuthnManager.validate(registrationData, registrationParameters);
+            RegistrationData registrationData = webAuthnManager.validate(registrationRequest, registrationParameters);
+
+            var attObj = Objects.requireNonNull(
+                registrationData.getAttestationObject(),
+                "AttestationObject não pode ser nulo");
+
+            var attestedCredentialData = Objects.requireNonNull(
+                attObj.getAuthenticatorData().getAttestedCredentialData(),
+                "AttestedCredentialData não pode ser nulo");
 
             String credentialId = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(registrationData.getAttestationObject()
-                    .getAuthenticatorData()
-                    .getAttestedCredentialData()
-                    .getCredentialId());
+                .encodeToString(attestedCredentialData.getCredentialId());
 
             byte[] publicKey = this.cborConverter.writeValueAsBytes(
-                registrationData.getAttestationObject()
-                    .getAuthenticatorData()
-                    .getAttestedCredentialData()
-                    .getCOSEKey()
+                attestedCredentialData.getCOSEKey()
             );
 
-            long signCount = registrationData.getAttestationObject()
-                .getAuthenticatorData()
-                .getSignCount();
+            long signCount = attObj.getAuthenticatorData().getSignCount();
 
-            String aaguid = registrationData.getAttestationObject()
-                .getAuthenticatorData()
+            String aaguid = attObj.getAuthenticatorData()
                 .getAttestedCredentialData()
                 .getAaguid()
                 .toString();
@@ -271,6 +271,7 @@ public class WebAuthnService {
      * Finaliza o processo de autenticação de uma passkey.
      * Valida a assinatura recebida do cliente.
      */
+    @SuppressWarnings("deprecation")
     public String finishAuthentication(AuthenticationFinishRequest request) {
         Challenge challenge = getChallenge(request.username());
         if (challenge == null) {
@@ -307,18 +308,10 @@ public class WebAuthnService {
                 coseKey
             );
 
-            var authenticator = new AuthenticatorImpl(
+            AuthenticatorImpl authenticator = new AuthenticatorImpl(
                 attestedCredentialData,
-                null,
+                null,  // attestationStatement
                 userCredential.getSignCount()
-            );
-
-            // Criar ServerProperty
-            ServerProperty serverProperty = new ServerProperty(
-                new Origin(origin),
-                rpId,
-                challenge,
-                null
             );
 
             // Criar AuthenticationRequest
@@ -329,40 +322,45 @@ public class WebAuthnService {
                 signature
             );
 
+            ServerProperty serverProperty = ServerProperty.builder()
+                .origin(new Origin(origin))
+                .rpId(rpId)
+                .challenge(challenge)
+                .build();
+
             // Criar AuthenticationParameters
             AuthenticationParameters authenticationParameters = new AuthenticationParameters(
                 serverProperty,
                 authenticator,
-                false
+                false, // userVerificationRequired
+                false  // userPresenceRequired
             );
 
-            // Validar a autenticação
-            AuthenticationData authenticationData = webAuthnManager.parse(authenticationRequest);
-            webAuthnManager.validate(authenticationData, authenticationParameters);
+            // Versão 0.30.1: usar validate(request, parameters)
+            AuthenticationData authenticationData = webAuthnManager.validate(authenticationRequest, authenticationParameters);
 
-            // Atualizar o signCount
-            long newSignCount = authenticationData.getAuthenticatorData().getSignCount();
+            long newSignCount = Objects.requireNonNull(
+                authenticationData.getAuthenticatorData(),
+                "AuthenticatorData não pode ser nulo")
+                .getSignCount();
             long storedSignCount = userCredential.getSignCount();
 
-            // Validação do signCount conforme especificação WebAuthn:
-            // - Se newSignCount e storedSignCount são ambos 0, o autenticador não suporta contador (comum em CROSS_PLATFORM)
-            // - Se newSignCount > storedSignCount, atualizar o contador
-            // - Se newSignCount < storedSignCount e ambos > 0, possível ataque de clonagem
-            // - Se newSignCount == storedSignCount e ambos > 0, aceitar (alguns autenticadores não incrementam sempre)
-
+            // Lógica de signCount conforme especificação
             if (newSignCount == 0 && storedSignCount == 0) {
                 // Autenticador não suporta contador - aceitar sem atualizar
-                // Comum em autenticadores CROSS_PLATFORM (security keys)
+                // No-op: continuar sem atualização
+                @SuppressWarnings("unused")
+                boolean accepted = true;
             } else if (newSignCount > storedSignCount) {
-                // Contador incrementado - atualizar
                 userCredential.setSignCount(newSignCount);
                 userCredentialRepository.save(userCredential);
             } else if (newSignCount < storedSignCount && storedSignCount > 0) {
-                // Contador decrementado - possível ataque de clonagem
                 throw new IllegalArgumentException("SignCount inválido - possível ataque de clonagem");
             } else if (newSignCount == storedSignCount && storedSignCount > 0) {
-                // Contador igual e maior que 0 - aceitar (alguns autenticadores não incrementam sempre)
-                // Não atualizar o signCount
+                // Aceitar, não atualiza
+                // No-op: signCount inalterado (comportamento cross-platform)
+                @SuppressWarnings("unused")
+                boolean accepted = true;
             }
 
             // Remover o challenge

@@ -20,7 +20,7 @@ public class UserCredential {
     private String credentialId;
 
     @Lob
-    @Column(nullable = false, columnDefinition = "bytea")
+    @Column(nullable = false)
     @JdbcTypeCode(java.sql.Types.BINARY)
     private byte[] publicKey;
 
@@ -35,7 +35,7 @@ public class UserCredential {
 
     @Lob
     @JdbcTypeCode(java.sql.Types.BINARY)
-    @Column(columnDefinition = "bytea")
+    @Column
     private byte[] attestationObject;
 
     public UserCredential() {
